@@ -7,6 +7,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
@@ -266,7 +267,8 @@
         { id: 'sliding-door', name: 'Sliding Door', desc: 'Full-height patio & balcony slider with heavy tandem rollers', defaultW: 6, defaultH: 7 },
         { id: 'ventilator', name: 'Ventilators', desc: 'Louvered bathroom/utility ventilator with exhaust fan provision', defaultW: 2, defaultH: 2 },
         { id: 'fixed-window', name: 'Fixed Windows', desc: 'Non-opening picture frame for maximum daylight & sound insulation', defaultW: 4, defaultH: 4 },
-        { id: 'top-hung', name: 'Top Hung', desc: 'Awning-style top-hinged window for rain-safe ventilation', defaultW: 3, defaultH: 2.5 }
+        { id: 'top-hung', name: 'Top Hung', desc: 'Awning-style top-hinged window for rain-safe ventilation', defaultW: 3, defaultH: 2.5 },
+        { id: 'corner-window', name: 'Corner Window', desc: 'L-shaped or bay corner window with 90°/135° coupler post & 3D rotatable view', defaultW: 4, defaultW2: 4, defaultH: 4, defaultAngle: 90 }
       ];
 
       const DEFAULT_PROFILES = [
@@ -312,7 +314,9 @@
         'SD': { label: 'Sliding Door (SD)', categoryId: 'sliding-door', categoryName: 'Sliding Door', panels: ['shutter', 'shutter'] },
         'SD/SD': { label: 'Double Sliding Door (SD/SD)', categoryId: 'sliding-door', categoryName: 'Sliding Door', panels: ['shutter', 'shutter'] },
         'V': { label: 'Ventilator (V)', categoryId: 'ventilator', categoryName: 'Ventilators', panels: ['louver'] },
-        'TH': { label: 'Top Hung (TH)', categoryId: 'top-hung', categoryName: 'Top Hung', panels: ['shutter'] }
+        'TH': { label: 'Top Hung (TH)', categoryId: 'top-hung', categoryName: 'Top Hung', panels: ['shutter'] },
+        'CW': { label: 'Corner Window (CW)', categoryId: 'corner-window', categoryName: 'Corner Window', panels: ['shutter', 'fixed'], panels2: ['fixed', 'shutter'], cornerAngle: 90 },
+        'C/W': { label: 'Corner Window 90° (C/W)', categoryId: 'corner-window', categoryName: 'Corner Window', panels: ['shutter', 'fixed'], panels2: ['fixed', 'shutter'], cornerAngle: 90 }
       };
 
       const SAMPLE_SHEET_ROWS = [
@@ -343,6 +347,7 @@
         if (c === 'SS') return 'S/S';
         if (c === 'OO') return 'O/O';
         if (c === 'DD') return 'D/D';
+        if (c === 'CORNER' || c === 'L-CW' || c === 'CW90') return 'CW';
         return WINDOW_CODE_MAP[c] ? c : 'S/S';
       }
 
@@ -705,10 +710,13 @@
       }
 
       function calcItemMetrics(item) {
+        const isCorner = item.categoryId === 'corner-window';
         const wFt = Math.max(0.5, toFeet(item.width, item.unit || 'ft'));
+        const w2Ft = isCorner ? Math.max(0.5, toFeet(item.width2 ?? item.width, item.unit || 'ft')) : 0;
+        const totalWidthFt = wFt + w2Ft;
         const hFt = Math.max(0.5, toFeet(item.height, item.unit || 'ft'));
         const qty = Math.max(1, Number(item.qty) || 1);
-        const singleSqft = Math.max(0.5, wFt * hFt);
+        const singleSqft = Math.max(0.5, totalWidthFt * hFt);
         const totalSqft = singleSqft * qty;
 
         const hw = state.settings.hardware;
@@ -721,17 +729,18 @@
         const baseRate = item.ratePerSqft ? Number(item.ratePerSqft) : computedRate;
         const lineTotal = Math.round(totalSqft * baseRate);
 
-        const perimeterFt = 2 * (wFt + hFt) * qty;
-        const shutterCount = Math.max(1, (item.panels || ['shutter']).filter(p => p === 'shutter').length) * qty;
+        const perimeterFt = (2 * (totalWidthFt + hFt) + (isCorner ? hFt : 0)) * qty;
+        const allPanels = isCorner ? [...(item.panels || ['shutter']), ...(item.panels2 || ['fixed'])] : (item.panels || ['shutter']);
+        const shutterCount = Math.max(1, allPanels.filter(p => p === 'shutter').length) * qty;
         const isSliding = item.categoryId.includes('sliding');
 
         let hardwareCost = 0;
         hardwareCost += perimeterFt * (Number(hw.steelPriceFt) * 0.45);
         hardwareCost += (perimeterFt * 0.3048) * Number(hw.profileGasketMeter);
-        hardwareCost += qty * 16 * Number(hw.screwsCount);
+        hardwareCost += qty * (isCorner ? 24 : 16) * Number(hw.screwsCount);
 
         if (isSliding) {
-          hardwareCost += wFt * qty * Number(hw.aluminiumTrackFt);
+          hardwareCost += totalWidthFt * qty * Number(hw.aluminiumTrackFt);
           hardwareCost += shutterCount * 2 * Number(hw.groveRollerCount);
           hardwareCost += shutterCount * Number(hw.touchLockCount);
           hardwareCost += perimeterFt * Number(hw.weatherStripFt);
@@ -745,6 +754,7 @@
           hardwareCost += shutterCount * Number(hw.espagSSCount);
           hardwareCost += shutterCount * 2 * Number(hw.frictionStay16);
           if (item.categoryId === 'casement-door') hardwareCost += qty * Number(hw.doorStopperCount);
+          if (isCorner) hardwareCost += hFt * qty * Number(hw.steelPriceFt) * 0.65;
         }
         if (item.grill) hardwareCost += totalSqft * Number(hw.grillPriceSqft) * 0.6;
 
@@ -754,8 +764,11 @@
         const marginCost = Math.max(0, lineTotal - productionCost);
 
         return {
-          wFt, hFt,
+          isCorner,
+          cornerAngle: Number(item.cornerAngle) || 90,
+          wFt, w2Ft, totalWidthFt, hFt,
           wMm: toMm(item.width, item.unit || 'ft'),
+          w2Mm: isCorner ? toMm(item.width2 ?? item.width, item.unit || 'ft') : 0,
           hMm: toMm(item.height, item.unit || 'ft'),
           qty,
           singleSqft: Number(singleSqft.toFixed(2)),
@@ -867,7 +880,115 @@
         });
       }
 
+      function buildCornerDiagramSVG(item, size = 'lg') {
+        const w1Ft = Math.max(1, toFeet(item.width, item.unit || 'ft'));
+        const w2Ft = Math.max(1, toFeet(item.width2 ?? item.width, item.unit || 'ft'));
+        const hFt = Math.max(1, toFeet(item.height, item.unit || 'ft'));
+        const w1Mm = toMm(item.width, item.unit || 'ft');
+        const w2Mm = toMm(item.width2 ?? item.width, item.unit || 'ft');
+        const hMm = toMm(item.height, item.unit || 'ft');
+        const angle = Number(item.cornerAngle) || 90;
+
+        const maxW = size === 'sm' ? 110 : 285;
+        const maxH = size === 'sm' ? 86 : 210;
+        const ratio = Math.min(maxW / (w1Ft + w2Ft + 0.35), maxH / hFt);
+        const drawW1 = Math.max(28, Math.round(w1Ft * ratio));
+        const drawW2 = Math.max(28, Math.round(w2Ft * ratio));
+        const postW = size === 'sm' ? 7 : 14;
+        const drawH = Math.max(48, Math.round(hFt * ratio));
+
+        const padL = size === 'sm' ? 8 : 42;
+        const padT = size === 'sm' ? 10 : 28;
+        const padR = size === 'sm' ? 8 : 22;
+        const padB = size === 'sm' ? 12 : 42;
+        const totalDrawW = drawW1 + postW + drawW2;
+        const svgW = totalDrawW + padL + padR;
+        const svgH = drawH + padT + padB;
+
+        const colorObj = COLOR_OPTIONS.find(c => c.name === item.color) || COLOR_OPTIONS[0];
+        const frameFill = colorObj.hex;
+        const frameStroke = colorObj.border;
+        const frameThick = size === 'sm' ? 4 : 8;
+
+        let inner = '';
+        const drawWing = (wx, ww, panelsList) => {
+          inner += `<rect x="${wx}" y="${padT}" width="${ww}" height="${drawH}" fill="${frameFill}" stroke="${frameStroke}" stroke-width="2" rx="2"/>`;
+          const ix = wx + frameThick;
+          const iw = Math.max(12, ww - frameThick * 2);
+          const iy = padT + frameThick;
+          const ih = Math.max(16, drawH - frameThick * 2);
+          inner += `<rect x="${ix}" y="${iy}" width="${iw}" height="${ih}" fill="#ecfeff" stroke="${frameStroke}" stroke-width="1"/>`;
+          const adjTopH = item.topFixed ? Math.round(ih * 0.24) : 0;
+          const adjBotH = item.bottomFixed ? Math.round(ih * 0.24) : 0;
+          const adjMidY = iy + adjTopH;
+          const adjMidH = Math.max(16, ih - adjTopH - adjBotH);
+          if (item.topFixed) {
+            inner += `<rect x="${ix}" y="${iy}" width="${iw}" height="${adjTopH}" fill="#cffafe" stroke="${frameStroke}" stroke-width="1.2"/>`;
+          }
+          if (item.bottomFixed) {
+            inner += `<rect x="${ix}" y="${adjMidY + adjMidH}" width="${iw}" height="${adjBotH}" fill="#cffafe" stroke="${frameStroke}" stroke-width="1.2"/>`;
+          }
+          const pW = iw / panelsList.length;
+          panelsList.forEach((pType, idx) => {
+            const px = ix + idx * pW;
+            const py = adjMidY;
+            inner += `<rect x="${px}" y="${py}" width="${pW}" height="${adjMidH}" fill="${pType === 'fixed' ? '#cffafe' : '#ecfeff'}" stroke="${frameStroke}" stroke-width="1.3"/>`;
+            if (item.grill) {
+              const bars = Math.max(2, Math.floor(pW / 20));
+              for (let b = 1; b < bars; b++) {
+                const bx = px + (pW / bars) * b;
+                inner += `<line x1="${bx}" y1="${py}" x2="${bx}" y2="${py + adjMidH}" stroke="#64748b" stroke-width="1" stroke-dasharray="3,2"/>`;
+              }
+            }
+            if (item.mesh && pType !== 'fixed') {
+              inner += `<rect x="${px + 2}" y="${py + 2}" width="${pW - 4}" height="${adjMidH - 4}" fill="none" stroke="#0d9488" stroke-width="1" stroke-dasharray="2,2"/>`;
+            }
+            if (pType === 'fixed') {
+              inner += `<text x="${px + pW / 2}" y="${py + adjMidH / 2 + 3}" text-anchor="middle" font-size="${size === 'sm' ? 6.5 : 9.5}" fill="#0f766e" font-weight="600">FIX</text>`;
+            } else {
+              const hingeLeft = idx % 2 === 0;
+              const hx = hingeLeft ? px + 3 : px + pW - 3;
+              const ox = hingeLeft ? px + pW - 3 : px + 3;
+              inner += `<polyline points="${hx},${py + 3} ${ox},${py + adjMidH / 2} ${hx},${py + adjMidH - 3}" fill="none" stroke="#0f766e" stroke-width="1.3" stroke-dasharray="3,2"/>`;
+              inner += `<rect x="${ox - 1.5}" y="${py + adjMidH / 2 - 4}" width="3" height="8" rx="1" fill="#334155"/>`;
+            }
+          });
+        };
+
+        const p1 = item.panels && item.panels.length ? item.panels : ['shutter', 'fixed'];
+        const p2 = item.panels2 && item.panels2.length ? item.panels2 : ['fixed', 'shutter'];
+        drawWing(padL, drawW1, p1);
+        const postX = padL + drawW1;
+        inner += `<rect x="${postX}" y="${padT}" width="${postW}" height="${drawH}" fill="${frameStroke}" stroke="${frameStroke}" stroke-width="1.5" rx="1"/>`;
+        inner += `<line x1="${postX + postW / 2}" y1="${padT + 3}" x2="${postX + postW / 2}" y2="${padT + drawH - 3}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>`;
+        drawWing(postX + postW, drawW2, p2);
+
+        if (size === 'lg') {
+          inner += `<rect x="${postX - 10}" y="${padT - 19}" width="${postW + 20}" height="15" rx="4" fill="#0f766e"/>`;
+          inner += `<text x="${postX + postW / 2}" y="${padT - 8}" text-anchor="middle" font-size="9.5" fill="#ffffff" font-weight="700">${angle}°</text>`;
+
+          const dimY = padT + drawH + 15;
+          inner += `<line x1="${padL}" y1="${dimY}" x2="${padL + drawW1}" y2="${dimY}" stroke="#64748b" stroke-width="1.2"/>`;
+          inner += `<text x="${padL + drawW1 / 2}" y="${dimY + 13}" text-anchor="middle" font-size="10" fill="#475569" font-weight="600">W1: ${w1Ft.toFixed(1)}ft (${w1Mm})</text>`;
+
+          const w2x = postX + postW;
+          inner += `<line x1="${w2x}" y1="${dimY}" x2="${w2x + drawW2}" y2="${dimY}" stroke="#64748b" stroke-width="1.2"/>`;
+          inner += `<text x="${w2x + drawW2 / 2}" y="${dimY + 13}" text-anchor="middle" font-size="10" fill="#475569" font-weight="600">W2: ${w2Ft.toFixed(1)}ft (${w2Mm})</text>`;
+
+          const dimX = padL - 14;
+          inner += `<line x1="${dimX}" y1="${padT}" x2="${dimX}" y2="${padT + drawH}" stroke="#64748b" stroke-width="1.2"/>`;
+          inner += `<text x="${dimX - 6}" y="${padT + drawH / 2}" text-anchor="middle" font-size="10" fill="#475569" font-weight="600" transform="rotate(-90 ${dimX - 6} ${padT + drawH / 2})">${hFt.toFixed(2)} ft (${hMm} mm)</text>`;
+        } else {
+          inner += `<text x="${postX + postW / 2}" y="${padT - 2}" text-anchor="middle" font-size="7" fill="#0f766e" font-weight="700">${angle}°</text>`;
+        }
+
+        return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" class="max-w-full h-auto mx-auto select-none">${inner}</svg>`;
+      }
+
       function buildDiagramSVG(item, size = 'lg') {
+        if (item.categoryId === 'corner-window') {
+          return buildCornerDiagramSVG(item, size);
+        }
         const wFt = Math.max(1, toFeet(item.width, item.unit || 'ft'));
         const hFt = Math.max(1, toFeet(item.height, item.unit || 'ft'));
         const wMm = toMm(item.width, item.unit || 'ft');
@@ -976,7 +1097,10 @@
         return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" class="max-w-full h-auto mx-auto select-none">${inner}</svg>`;
       }
 
+      let active3DCleanup = null;
+
       function navigate(route) {
+        if (typeof active3DCleanup === 'function') { try { active3DCleanup(); } catch (e) {} active3DCleanup = null; }
         currentRoute = route;
         document.querySelectorAll('.nav-item').forEach(btn => {
           const target = btn.getAttribute('data-nav');
@@ -1186,10 +1310,13 @@
           label: `${row.tag} (${row.code})`,
           unit: row.unit || 'mm',
           width: Number(row.width) || 1000,
+          width2: spec.categoryId === 'corner-window' ? (Number(row.width2) || Number(row.width) || 1000) : undefined,
+          cornerAngle: spec.categoryId === 'corner-window' ? (spec.cornerAngle || 90) : undefined,
           height: Number(row.height) || 1200,
           outerFrameMm: spec.categoryId.includes('door') ? 70 : spec.categoryId.includes('sliding') ? 62 : 60,
           qty: Math.max(1, Number(row.qty) || 1),
           panels: spec.panels.slice(),
+          panels2: spec.categoryId === 'corner-window' ? (spec.panels2 || ['fixed', 'shutter']).slice() : undefined,
           topFixed: false,
           bottomFixed: false,
           mesh: Boolean(row.mesh),
@@ -2004,7 +2131,7 @@
                           <span class="text-xs text-stone-400">(${it.categoryName})</span>
                         </div>
                         <div class="text-xs text-stone-600 dark:text-slate-300">
-                          Size: <strong>${m.wFt.toFixed(2)} ft × ${m.hFt.toFixed(2)} ft</strong> (${m.wMm} × ${m.hMm} mm) • Qty: <strong>${m.qty}</strong> • Area: <strong>${m.totalSqft} sq.ft.</strong>
+                          Size: <strong>${m.isCorner ? `(${m.wFt.toFixed(2)} + ${m.w2Ft.toFixed(2)}) ft × ${m.hFt.toFixed(2)} ft @ ${m.cornerAngle}°` : `${m.wFt.toFixed(2)} ft × ${m.hFt.toFixed(2)} ft`}</strong> (${m.isCorner ? `${m.wMm}+${m.w2Mm} × ${m.hMm}` : `${m.wMm} × ${m.hMm}`} mm) • Qty: <strong>${m.qty}</strong> • Area: <strong>${m.totalSqft} sq.ft.</strong>
                         </div>
                         <div class="text-[11px] text-stone-500">${it.profile} (${it.series}) • ${it.glass} • ${it.color}</div>
                         <div class="flex flex-wrap gap-1.5 pt-1">
@@ -2131,7 +2258,7 @@
                         <td class="border border-stone-300 p-2 w-24">${buildDiagramSVG(it, 'sm')}</td>
                         <td class="border border-stone-300 p-2">
                           <div class="font-bold">${it.label || it.categoryName} (${it.categoryName})</div>
-                          <div>${m.wFt.toFixed(2)} ft × ${m.hFt.toFixed(2)} ft (${m.wMm} × ${m.hMm} mm)</div>
+                          <div>${m.isCorner ? `(${m.wFt.toFixed(2)} + ${m.w2Ft.toFixed(2)}) ft × ${m.hFt.toFixed(2)} ft @ ${m.cornerAngle}°` : `${m.wFt.toFixed(2)} ft × ${m.hFt.toFixed(2)} ft`} (${m.isCorner ? `${m.wMm}+${m.w2Mm} × ${m.hMm}` : `${m.wMm} × ${m.hMm}`} mm)</div>
                           <div class="text-stone-600">${it.profile} - ${it.series} | ${it.glass} | ${it.color}</div>
                           <div class="text-stone-500">${it.mesh ? '+ Mesh ' : ''}${it.grill ? '+ Grill' : ''}</div>
                         </td>
@@ -2188,8 +2315,9 @@
                 <tbody>
                   ${quote.items.map((it) => {
                     const m = calcItemMetrics(it);
-                    const pCount = (it.panels || ['shutter']).length;
-                    const sashW = Math.max(120, Math.round((m.wMm - 88) / pCount));
+                    const pCount = m.isCorner ? ((it.panels || ['shutter']).length + (it.panels2 || ['fixed']).length) : (it.panels || ['shutter']).length;
+                    const totalWMm = m.isCorner ? (m.wMm + m.w2Mm) : m.wMm;
+                    const sashW = Math.max(120, Math.round((totalWMm - (m.isCorner ? 176 : 88)) / pCount));
                     const sashH = Math.max(120, Math.round(m.hMm - 88));
                     const steelW = Math.max(100, sashW - 40);
                     const steelH = Math.max(100, sashH - 40);
@@ -2199,10 +2327,10 @@
                       <tr>
                         <td class="border border-stone-300 p-2">
                           <div class="font-bold">${it.label || it.categoryName}</div>
-                          <div class="text-[11px] text-stone-500">${it.profile} • ${it.series} (${m.wMm}×${m.hMm}mm)</div>
+                          <div class="text-[11px] text-stone-500">${it.profile} • ${it.series} (${m.isCorner ? `${m.wMm}+${m.w2Mm}×${m.hMm}mm @ ${m.cornerAngle}°` : `${m.wMm}×${m.hMm}mm`})</div>
                         </td>
                         <td class="border border-stone-300 p-2 text-right font-bold">${m.qty}</td>
-                        <td class="border border-stone-300 p-2">2× ${m.wMm}mm (H)<br/>2× ${m.hMm}mm (V)</td>
+                        <td class="border border-stone-300 p-2">${m.isCorner ? `2× ${m.wMm}mm + 2× ${m.w2Mm}mm (H)<br/>4× ${m.hMm}mm (V) + 1× ${m.hMm}mm (${m.cornerAngle}° Post)` : `2× ${m.wMm}mm (H)<br/>2× ${m.hMm}mm (V)`}</td>
                         <td class="border border-stone-300 p-2">${pCount * 2}× ${sashW}mm (H)<br/>${pCount * 2}× ${sashH}mm (V)</td>
                         <td class="border border-stone-300 p-2">${pCount * 2}× ${steelW}mm<br/>${pCount * 2}× ${steelH}mm</td>
                         <td class="border border-stone-300 p-2 font-semibold">${pCount}× (${glassW} × ${glassH} mm)</td>
@@ -2243,8 +2371,10 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             ${PRODUCT_CATEGORIES.map(cat => {
               const preview = {
-                categoryId: cat.id, categoryName: cat.name, unit: 'ft', width: cat.defaultW, height: cat.defaultH,
-                panels: cat.id.includes('sliding') ? ['shutter', 'shutter'] : cat.id === 'ventilator' ? ['louver'] : cat.id === 'fixed-window' ? ['fixed'] : ['shutter'],
+                categoryId: cat.id, categoryName: cat.name, unit: 'ft', width: cat.defaultW,
+                width2: cat.defaultW2 || cat.defaultW, cornerAngle: cat.defaultAngle || 90, height: cat.defaultH,
+                panels: cat.id === 'corner-window' ? ['shutter', 'fixed'] : cat.id.includes('sliding') ? ['shutter', 'shutter'] : cat.id === 'ventilator' ? ['louver'] : cat.id === 'fixed-window' ? ['fixed'] : ['shutter'],
+                panels2: cat.id === 'corner-window' ? ['fixed', 'shutter'] : undefined,
                 color: 'Classic White'
               };
               return `
@@ -2271,8 +2401,10 @@
             const cat = PRODUCT_CATEGORIES.find(c => c.id === btn.getAttribute('data-pick-cat'));
             configuratorDraft = {
               id: null, categoryId: cat.id, categoryName: cat.name, label: '', unit: 'ft',
-              width: cat.defaultW, height: cat.defaultH, outerFrameMm: 60, qty: 1,
-              panels: cat.id.includes('sliding') ? ['shutter', 'shutter'] : cat.id === 'ventilator' ? ['louver'] : cat.id === 'fixed-window' ? ['fixed'] : ['shutter'],
+              width: cat.defaultW, width2: cat.defaultW2 || cat.defaultW, cornerAngle: cat.defaultAngle || 90,
+              height: cat.defaultH, outerFrameMm: 60, qty: 1,
+              panels: cat.id === 'corner-window' ? ['shutter', 'fixed'] : cat.id.includes('sliding') ? ['shutter', 'shutter'] : cat.id === 'ventilator' ? ['louver'] : cat.id === 'fixed-window' ? ['fixed'] : ['shutter'],
+              panels2: cat.id === 'corner-window' ? ['fixed', 'shutter'] : undefined,
               topFixed: false, bottomFixed: false, mesh: false, grill: false,
               profile: profiles[0].name, series: profiles[0].series[0],
               glass: GLASS_OPTIONS[0].name, color: COLOR_OPTIONS[0].name, ratePerSqft: null
@@ -2282,14 +2414,379 @@
         });
       }
 
+      function init3DWindowViewer(mountEl, item, uiState) {
+        if (typeof active3DCleanup === 'function') { try { active3DCleanup(); } catch (e) {} active3DCleanup = null; }
+        if (!mountEl) return;
+
+        const isCorner = item.categoryId === 'corner-window';
+        const w1 = Math.max(0.5, toFeet(item.width, item.unit || 'ft'));
+        const w2 = isCorner ? Math.max(0.5, toFeet(item.width2 ?? item.width, item.unit || 'ft')) : 0;
+        const h = Math.max(0.5, toFeet(item.height, item.unit || 'ft'));
+        const angleDeg = isCorner ? (Number(item.cornerAngle) || 90) : 180;
+        const colorObj = COLOR_OPTIONS.find(c => c.name === item.color) || COLOR_OPTIONS[0];
+        const isDark = document.documentElement.classList.contains('dark');
+
+        const glassTintMap = {
+          '5mm Clear Glass': { color: 0xbae6fd, opacity: 0.34 },
+          '6mm Toughened Clear': { color: 0x99f6e4, opacity: 0.38 },
+          '5mm Frosted / Pinhead': { color: 0xe2e8f0, opacity: 0.72 },
+          '6mm Tinted Reflective': { color: 0x0f766e, opacity: 0.56 },
+          '20mm DGU (Double Glazed)': { color: 0x7dd3fc, opacity: 0.45 }
+        };
+        const gSpec = glassTintMap[item.glass] || glassTintMap['5mm Clear Glass'];
+
+        const widthPx = Math.max(260, mountEl.clientWidth || 380);
+        const heightPx = 280;
+
+        let rafId = null;
+        let isDragging = false;
+        let lastX = 0, lastY = 0;
+
+        const syncControls = () => {
+          const deg = Math.round(((uiState.yaw * 180 / Math.PI) % 360 + 360) % 360);
+          const lbl = document.getElementById('cfg-3d-angle-lbl');
+          const rng = document.getElementById('cfg-3d-slider');
+          if (lbl) lbl.textContent = `${deg}°`;
+          if (rng && document.activeElement !== rng) rng.value = String(deg);
+        };
+
+        // Try Three.js WebGL first, fallback to Canvas 2D 3D projection if WebGL unavailable
+        let useThree = typeof THREE !== 'undefined';
+        let renderer = null;
+        if (useThree) {
+          try {
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(widthPx, heightPx);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          } catch (e) {
+            useThree = false;
+          }
+        }
+
+        if (useThree && renderer) {
+          mountEl.innerHTML = '';
+          renderer.domElement.className = 'w-full h-[280px] block touch-none cursor-grab active:cursor-grabbing rounded-xl';
+          mountEl.appendChild(renderer.domElement);
+
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(40, widthPx / heightPx, 0.1, 100);
+          const rootGroup = new THREE.Group();
+          scene.add(rootGroup);
+
+          scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+          const dir1 = new THREE.DirectionalLight(0xffffff, 0.75);
+          dir1.position.set(6, 9, 8);
+          scene.add(dir1);
+          const dir2 = new THREE.DirectionalLight(0xccfbf1, 0.35);
+          dir2.position.set(-6, -3, -5);
+          scene.add(dir2);
+
+          const frameHex = parseInt(colorObj.hex.replace('#', ''), 16);
+          const strokeHex = parseInt(colorObj.border.replace('#', ''), 16);
+          const frameMat = new THREE.MeshStandardMaterial({ color: frameHex, roughness: 0.45, metalness: 0.08 });
+          const accentMat = new THREE.MeshStandardMaterial({ color: strokeHex, roughness: 0.5, metalness: 0.15 });
+          const glassMat = new THREE.MeshPhysicalMaterial({
+            color: gSpec.color, transparent: true, opacity: gSpec.opacity,
+            roughness: 0.12, metalness: 0.05, side: THREE.DoubleSide
+          });
+          const handleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.3, metalness: 0.7 });
+          const grillMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.5 });
+
+          const scale = 0.52;
+          const H = h * scale;
+          const F = Math.max(0.08, ((Number(item.outerFrameMm) || 60) / 1000) * 1.4);
+          const D = 0.14;
+
+          const buildWingMesh = (wingW, panelsList) => {
+            const wg = new THREE.Group();
+            const W = wingW * scale;
+
+            // Outer frame: top, bottom, left, right
+            const addBar = (bw, bh, bd, x, y, z, mat = frameMat) => {
+              const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+              m.position.set(x, y, z);
+              wg.add(m);
+            };
+            addBar(W, F, D, W / 2, H - F / 2, 0);
+            addBar(W, F, D, W / 2, F / 2, 0);
+            addBar(F, H - F * 2, D, F / 2, H / 2, 0);
+            addBar(F, H - F * 2, D, W - F / 2, H / 2, 0);
+
+            const innerW = Math.max(0.2, W - F * 2);
+            const innerH = Math.max(0.2, H - F * 2);
+            const topH = item.topFixed ? innerH * 0.24 : 0;
+            const botH = item.bottomFixed ? innerH * 0.24 : 0;
+            const midH = Math.max(0.2, innerH - topH - botH);
+            const midY = F + botH + midH / 2;
+
+            if (item.topFixed) {
+              addBar(innerW, F * 0.75, D * 0.9, W / 2, H - F - topH, 0);
+              const tg = new THREE.Mesh(new THREE.BoxGeometry(innerW, Math.max(0.05, topH - F * 0.4), 0.02), glassMat);
+              tg.position.set(W / 2, H - F - topH / 2, 0);
+              wg.add(tg);
+            }
+            if (item.bottomFixed) {
+              addBar(innerW, F * 0.75, D * 0.9, W / 2, F + botH, 0);
+              const bg = new THREE.Mesh(new THREE.BoxGeometry(innerW, Math.max(0.05, botH - F * 0.4), 0.02), glassMat);
+              bg.position.set(W / 2, F + botH / 2, 0);
+              wg.add(bg);
+            }
+
+            const pList = (panelsList && panelsList.length) ? panelsList : ['shutter'];
+            const pW = innerW / pList.length;
+            const isSliding = item.categoryId.includes('sliding');
+
+            pList.forEach((pType, idx) => {
+              const cx = F + pW * (idx + 0.5);
+              if (idx > 0) {
+                addBar(F * 0.7, midH, D * 0.92, F + pW * idx, midY, 0);
+              }
+              const zOff = isSliding ? (idx % 2 === 0 ? 0.022 : -0.022) : 0;
+              const sf = pType === 'fixed' ? F * 0.35 : F * 0.62;
+
+              if (pType !== 'fixed') {
+                addBar(pW - 0.02, sf, D * 0.7, cx, midY + midH / 2 - sf / 2, zOff);
+                addBar(pW - 0.02, sf, D * 0.7, cx, midY - midH / 2 + sf / 2, zOff);
+                addBar(sf, midH - sf * 2, D * 0.7, cx - pW / 2 + sf / 2 + 0.01, midY, zOff);
+                addBar(sf, midH - sf * 2, D * 0.7, cx + pW / 2 - sf / 2 - 0.01, midY, zOff);
+              }
+
+              if (pType === 'louver' || item.categoryId === 'ventilator') {
+                for (let lv = 1; lv < 6; lv++) {
+                  const ly = (midY - midH / 2) + (midH / 6) * lv;
+                  const blade = new THREE.Mesh(new THREE.BoxGeometry(pW - sf * 2, 0.02, D * 0.8), glassMat);
+                  blade.position.set(cx, ly, zOff);
+                  blade.rotation.x = 0.45;
+                  wg.add(blade);
+                }
+              } else {
+                const gw = Math.max(0.05, pW - sf * 2);
+                const gh = Math.max(0.05, midH - sf * 2);
+                const pane = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, 0.022), glassMat);
+                pane.position.set(cx, midY, zOff);
+                wg.add(pane);
+              }
+
+              if (pType === 'shutter' && item.categoryId !== 'ventilator') {
+                const hingeLeft = idx % 2 === 0;
+                const hx = hingeLeft ? (cx + pW / 2 - sf * 0.9) : (cx - pW / 2 + sf * 0.9);
+                const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.16, 0.045), handleMat);
+                handle.position.set(hx, midY, zOff + D * 0.42);
+                wg.add(handle);
+              }
+
+              if (item.grill) {
+                const bars = Math.max(2, Math.floor(pW / 0.35));
+                for (let b = 1; b < bars; b++) {
+                  const bx = (cx - pW / 2) + (pW / bars) * b;
+                  const gBar = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, midH - sf * 2, 8), grillMat);
+                  gBar.position.set(bx, midY, zOff - 0.03);
+                  wg.add(gBar);
+                }
+              }
+            });
+
+            return wg;
+          };
+
+          const modelPivot = new THREE.Group();
+          if (isCorner) {
+            const W1 = w1 * scale;
+            const W2 = w2 * scale;
+            const postSize = F * 1.35;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(postSize, H, postSize), accentMat);
+            post.position.set(0, H / 2, 0);
+            modelPivot.add(post);
+
+            const wing1 = buildWingMesh(w1, item.panels || ['shutter', 'fixed']);
+            wing1.position.set(-W1 - postSize * 0.35, 0, 0);
+            modelPivot.add(wing1);
+
+            const wing2Pivot = new THREE.Group();
+            const radTurn = (180 - angleDeg) * Math.PI / 180;
+            wing2Pivot.rotation.y = -radTurn;
+            const wing2 = buildWingMesh(w2, item.panels2 || ['fixed', 'shutter']);
+            wing2.position.set(postSize * 0.35, 0, 0);
+            wing2Pivot.add(wing2);
+            modelPivot.add(wing2Pivot);
+
+            // Center the L-corner assembly around origin for smooth orbit
+            const box = new THREE.Box3().setFromObject(modelPivot);
+            const center = new THREE.Vector3();
+            box.getCenter(center);
+            modelPivot.position.sub(center);
+          } else {
+            const wing = buildWingMesh(w1, item.panels || ['shutter']);
+            wing.position.set(-(w1 * scale) / 2, -H / 2, 0);
+            modelPivot.add(wing);
+          }
+          rootGroup.add(modelPivot);
+
+          // Subtle floor grid helper
+          const grid = new THREE.GridHelper(6, 12, isDark ? 0x334155 : 0xcbd5e1, isDark ? 0x1e293b : 0xe2e8f0);
+          grid.position.y = -H / 2 - 0.12;
+          rootGroup.add(grid);
+
+          const maxSpan = Math.max(H, isCorner ? (w1 + w2) * scale * 0.72 : w1 * scale);
+          const baseDist = Math.max(3.1, maxSpan * 1.85);
+
+          const onPointerDown = (e) => {
+            isDragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            uiState.autoRotate = false;
+            const autoBtn = document.getElementById('cfg-3d-auto');
+            if (autoBtn) autoBtn.classList.remove('bg-teal-700', 'text-white', 'border-teal-700');
+          };
+          const onPointerMove = (e) => {
+            if (!isDragging) return;
+            const dx = e.clientX - lastX;
+            const dy = e.clientY - lastY;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            uiState.yaw += dx * 0.012;
+            uiState.pitch = Math.max(-0.65, Math.min(0.75, uiState.pitch + dy * 0.008));
+            syncControls();
+          };
+          const onPointerUp = () => { isDragging = false; };
+          const onWheel = (e) => {
+            e.preventDefault();
+            uiState.zoom = Math.max(0.65, Math.min(1.6, uiState.zoom + (e.deltaY > 0 ? 0.08 : -0.08)));
+          };
+
+          const dom = renderer.domElement;
+          dom.addEventListener('pointerdown', onPointerDown);
+          window.addEventListener('pointermove', onPointerMove);
+          window.addEventListener('pointerup', onPointerUp);
+          dom.addEventListener('wheel', onWheel, { passive: false });
+
+          const animate = () => {
+            if (uiState.autoRotate && !isDragging) {
+              uiState.yaw += 0.009;
+              syncControls();
+            }
+            const dist = baseDist * uiState.zoom;
+            camera.position.set(
+              Math.sin(uiState.yaw) * Math.cos(uiState.pitch) * dist,
+              Math.sin(uiState.pitch) * dist + 0.2,
+              Math.cos(uiState.yaw) * Math.cos(uiState.pitch) * dist
+            );
+            camera.lookAt(0, 0, 0);
+            renderer.render(scene, camera);
+            rafId = requestAnimationFrame(animate);
+          };
+          syncControls();
+          animate();
+
+          active3DCleanup = () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            dom.removeEventListener('pointerdown', onPointerDown);
+            window.removeEventListener('pointermove', onPointerMove);
+            window.removeEventListener('pointerup', onPointerUp);
+            dom.removeEventListener('wheel', onWheel);
+            renderer.dispose();
+          };
+        } else {
+          // Canvas 2D Isometric/3D Projection Fallback
+          mountEl.innerHTML = `<canvas width="${widthPx}" height="${heightPx}" class="w-full h-[280px] block touch-none cursor-grab active:cursor-grabbing rounded-xl"></canvas>`;
+          const canvas = mountEl.querySelector('canvas');
+          const ctx = canvas.getContext('2d');
+
+          const project = (x, y, z) => {
+            const cy = Math.cos(uiState.yaw), sy = Math.sin(uiState.yaw);
+            const cp = Math.cos(uiState.pitch), sp = Math.sin(uiState.pitch);
+            const rx = x * cy - z * sy;
+            const rz = x * sy + z * cy;
+            const ry = y * cp - rz * sp;
+            const fz = y * sp + rz * cp + 5.5;
+            const f = (240 / Math.max(1.5, fz)) / uiState.zoom;
+            return [widthPx / 2 + rx * f, heightPx / 2 - ry * f, fz];
+          };
+
+          const drawQuad = (pts3d, fill, stroke) => {
+            const pts = pts3d.map(p => project(p[0], p[1], p[2]));
+            ctx.beginPath();
+            ctx.moveTo(pts[0][0], pts[0][1]);
+            for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+            ctx.closePath();
+            ctx.fillStyle = fill;
+            ctx.fill();
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          };
+
+          const drawFallback = () => {
+            ctx.clearRect(0, 0, widthPx, heightPx);
+            const sc = 0.42;
+            const W1 = w1 * sc, W2 = w2 * sc, H = h * sc;
+            const rad = (180 - angleDeg) * Math.PI / 180;
+            const ox = isCorner ? (W1 - W2 * Math.cos(rad)) / 2 : 0;
+            const oz = isCorner ? (-W2 * Math.sin(rad)) / 2 : 0;
+
+            const drawWing2D = (x0, z0, x1, z1) => {
+              drawQuad([[x0, -H / 2, z0], [x1, -H / 2, z1], [x1, H / 2, z1], [x0, H / 2, z0]], 'rgba(186,230,253,0.45)', colorObj.border);
+            };
+            if (isCorner) {
+              drawWing2D(-W1 + ox, oz, ox, oz);
+              drawWing2D(ox, oz, ox + W2 * Math.cos(rad), oz + W2 * Math.sin(rad));
+            } else {
+              drawWing2D(-W1 / 2, 0, W1 / 2, 0);
+            }
+          };
+
+          const onDown = (e) => { isDragging = true; lastX = e.clientX; lastY = e.clientY; uiState.autoRotate = false; };
+          const onMove = (e) => {
+            if (!isDragging) return;
+            uiState.yaw += (e.clientX - lastX) * 0.012;
+            uiState.pitch = Math.max(-0.65, Math.min(0.75, uiState.pitch + (e.clientY - lastY) * 0.008));
+            lastX = e.clientX; lastY = e.clientY;
+            syncControls();
+          };
+          const onUp = () => { isDragging = false; };
+          canvas.addEventListener('pointerdown', onDown);
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+
+          const loop = () => {
+            if (uiState.autoRotate && !isDragging) { uiState.yaw += 0.009; syncControls(); }
+            drawFallback();
+            rafId = requestAnimationFrame(loop);
+          };
+          syncControls();
+          loop();
+
+          active3DCleanup = () => {
+            if (rafId) cancelAnimationFrame(rafId);
+            canvas.removeEventListener('pointerdown', onDown);
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+          };
+        }
+      }
+
       function renderConfigurator(el) {
         if (!configuratorDraft) { navigate('product-select'); return; }
         const d = configuratorDraft;
+        if (d.categoryId === 'corner-window') {
+          if (!d.width2) d.width2 = d.width || 4;
+          if (!d.cornerAngle) d.cornerAngle = 90;
+          if (!d.panels2 || !d.panels2.length) d.panels2 = ['fixed', 'shutter'];
+        }
         const profiles = getProfiles();
+        const ui3d = {
+          viewMode: d.categoryId === 'corner-window' ? '3d' : '2d',
+          yaw: d.categoryId === 'corner-window' ? 0.62 : 0.35,
+          pitch: 0.22,
+          zoom: 1,
+          autoRotate: false
+        };
 
         function refresh() {
+          if (typeof active3DCleanup === 'function') { try { active3DCleanup(); } catch (e) {} active3DCleanup = null; }
           const m = calcItemMetrics(d);
           const prof = profiles.find(p => p.name === d.profile) || profiles[0];
+          const isCorner = d.categoryId === 'corner-window';
 
           el.innerHTML = `
             <div class="flex flex-wrap items-center justify-between gap-3">
@@ -2302,13 +2799,34 @@
 
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <div class="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 flex flex-col justify-between shadow-sm">
-                <div class="flex items-center justify-between mb-3">
-                  <span class="text-[11px] font-bold uppercase tracking-wider text-stone-400">Live 2D Elevation</span>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div class="inline-flex bg-stone-100 dark:bg-slate-800 p-1 rounded-xl">
+                    <button type="button" data-view-mode="2d" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${ui3d.viewMode === '2d' ? 'bg-white dark:bg-slate-700 shadow text-teal-700 dark:text-teal-300' : 'text-stone-500'}">2D Elevation</button>
+                    <button type="button" data-view-mode="3d" class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${ui3d.viewMode === '3d' ? 'bg-white dark:bg-slate-700 shadow text-teal-700 dark:text-teal-300' : 'text-stone-500'}">3D Rotatable</button>
+                  </div>
                   <span class="text-xs font-mono-num font-semibold text-teal-700 dark:text-teal-400">${m.singleSqft} sq.ft./unit</span>
                 </div>
-                <div class="py-4 flex items-center justify-center bg-stone-50 dark:bg-slate-800/40 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[260px]">
-                  ${buildDiagramSVG(d, 'lg')}
-                </div>
+                ${ui3d.viewMode === '3d' ? `
+                  <div class="relative bg-gradient-to-b from-stone-50 to-stone-100 dark:from-slate-800/60 dark:to-slate-900/80 rounded-xl border border-stone-200 dark:border-slate-700 overflow-hidden">
+                    <div id="cfg-3d-mount" class="w-full min-h-[280px]"></div>
+                    <div class="px-3 py-2 border-t border-stone-200 dark:border-slate-700 bg-white/85 dark:bg-slate-900/85 backdrop-blur flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div class="flex items-center gap-1">
+                        <button type="button" id="cfg-3d-left" class="px-2 py-1 rounded-lg border border-stone-300 dark:border-slate-700 font-semibold hover:bg-stone-100 dark:hover:bg-slate-800" title="Rotate Left 45°">⟲ -45°</button>
+                        <button type="button" id="cfg-3d-right" class="px-2 py-1 rounded-lg border border-stone-300 dark:border-slate-700 font-semibold hover:bg-stone-100 dark:hover:bg-slate-800" title="Rotate Right 45°">⟳ +45°</button>
+                        <button type="button" id="cfg-3d-auto" class="px-2 py-1 rounded-lg border font-semibold ${ui3d.autoRotate ? 'bg-teal-700 text-white border-teal-700' : 'border-stone-300 dark:border-slate-700 hover:bg-stone-100 dark:hover:bg-slate-800'}">Auto</button>
+                        <button type="button" id="cfg-3d-reset" class="px-2 py-1 rounded-lg border border-stone-300 dark:border-slate-700 font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">Reset</button>
+                      </div>
+                      <div class="flex items-center gap-2 flex-1 min-w-[120px] max-w-[180px]">
+                        <input id="cfg-3d-slider" type="range" min="0" max="360" value="0" class="w-full accent-teal-700 cursor-pointer" />
+                        <span id="cfg-3d-angle-lbl" class="font-mono-num font-bold text-teal-700 dark:text-teal-300 w-9 text-right">0°</span>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <div class="py-4 flex items-center justify-center bg-stone-50 dark:bg-slate-800/40 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[280px]">
+                    ${buildDiagramSVG(d, 'lg')}
+                  </div>
+                `}
                 <div class="grid grid-cols-3 gap-2 mt-4 text-center">
                   <div class="p-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/60">
                     <div class="text-[10px] text-stone-400 uppercase">Total Area</div>
@@ -2339,15 +2857,31 @@
                   </div>
                 </div>
 
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="grid grid-cols-2 ${isCorner ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-3">
                   <div>
-                    <label class="block text-[11px] font-semibold text-stone-500 mb-1">Width (${d.unit})</label>
+                    <label class="block text-[11px] font-semibold text-stone-500 mb-1">${isCorner ? `Wing 1 Width (${d.unit})` : `Width (${d.unit})`}</label>
                     <div class="flex items-center border border-stone-300 dark:border-slate-700 rounded-xl overflow-hidden">
                       <button type="button" data-step="width:-0.5" class="px-2.5 py-2 bg-stone-100 dark:bg-slate-800 font-bold text-xs">-</button>
                       <input id="cfg-width" type="number" step="0.1" min="0.5" value="${d.width}" class="w-full text-center text-xs font-mono-num font-bold bg-transparent outline-none py-2" />
                       <button type="button" data-step="width:0.5" class="px-2.5 py-2 bg-stone-100 dark:bg-slate-800 font-bold text-xs">+</button>
                     </div>
                   </div>
+                  ${isCorner ? `
+                    <div>
+                      <label class="block text-[11px] font-semibold text-stone-500 mb-1">Wing 2 Width (${d.unit})</label>
+                      <div class="flex items-center border border-stone-300 dark:border-slate-700 rounded-xl overflow-hidden">
+                        <button type="button" data-step="width2:-0.5" class="px-2.5 py-2 bg-stone-100 dark:bg-slate-800 font-bold text-xs">-</button>
+                        <input id="cfg-width2" type="number" step="0.1" min="0.5" value="${d.width2}" class="w-full text-center text-xs font-mono-num font-bold bg-transparent outline-none py-2" />
+                        <button type="button" data-step="width2:0.5" class="px-2.5 py-2 bg-stone-100 dark:bg-slate-800 font-bold text-xs">+</button>
+                      </div>
+                    </div>
+                    <div>
+                      <label class="block text-[11px] font-semibold text-stone-500 mb-1">Corner Angle</label>
+                      <select id="cfg-corner-angle" class="w-full px-2.5 py-2 rounded-xl border border-stone-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-mono-num font-bold">
+                        ${[90, 120, 135, 150].map(ang => `<option value="${ang}" ${Number(d.cornerAngle) === ang ? 'selected' : ''}>${ang}° ${ang === 90 ? 'L-Corner' : 'Bay'}</option>`).join('')}
+                      </select>
+                    </div>
+                  ` : ''}
                   <div>
                     <label class="block text-[11px] font-semibold text-stone-500 mb-1">Height (${d.unit})</label>
                     <div class="flex items-center border border-stone-300 dark:border-slate-700 rounded-xl overflow-hidden">
@@ -2377,13 +2911,18 @@
                 <div>
                   <label class="block text-xs font-semibold mb-2">Layout & Add-Ons</label>
                   <div class="flex flex-wrap gap-2">
-                    <button type="button" id="btn-add-fixed" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ Add Fixed</button>
-                    <button type="button" id="btn-add-shutter" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ Add Shutter</button>
+                    <button type="button" id="btn-add-fixed" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ ${isCorner ? 'W1 ' : ''}Fixed</button>
+                    <button type="button" id="btn-add-shutter" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ ${isCorner ? 'W1 ' : ''}Shutter</button>
+                    ${d.panels.length > 1 ? `<button type="button" id="btn-remove-panel" class="px-3 py-1.5 rounded-xl border border-rose-300 text-rose-600 text-xs font-semibold">- ${isCorner ? 'W1 ' : ''}Panel</button>` : ''}
+                    ${isCorner ? `
+                      <button type="button" id="btn-add-fixed2" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ W2 Fixed</button>
+                      <button type="button" id="btn-add-shutter2" class="px-3 py-1.5 rounded-xl border border-stone-300 dark:border-slate-700 text-xs font-semibold hover:bg-stone-100 dark:hover:bg-slate-800">+ W2 Shutter</button>
+                      ${(d.panels2 || []).length > 1 ? '<button type="button" id="btn-remove-panel2" class="px-3 py-1.5 rounded-xl border border-rose-300 text-rose-600 text-xs font-semibold">- W2 Panel</button>' : ''}
+                    ` : ''}
                     <button type="button" id="btn-top-fixed" class="px-3 py-1.5 rounded-xl border text-xs font-semibold ${d.topFixed ? 'bg-sky-600 text-white border-sky-600' : 'border-stone-300 dark:border-slate-700'}">Top Fixed</button>
                     <button type="button" id="btn-bot-fixed" class="px-3 py-1.5 rounded-xl border text-xs font-semibold ${d.bottomFixed ? 'bg-sky-600 text-white border-sky-600' : 'border-stone-300 dark:border-slate-700'}">Bottom Fixed</button>
                     <button type="button" id="btn-toggle-mesh" class="px-3 py-1.5 rounded-xl border text-xs font-semibold ${d.mesh ? 'bg-teal-700 text-white border-teal-700' : 'border-stone-300 dark:border-slate-700'}">Mesh: ${d.mesh ? 'ON' : 'OFF'}</button>
                     <button type="button" id="btn-toggle-grill" class="px-3 py-1.5 rounded-xl border text-xs font-semibold ${d.grill ? 'bg-amber-600 text-white border-amber-600' : 'border-stone-300 dark:border-slate-700'}">Grill: ${d.grill ? 'ON' : 'OFF'}</button>
-                    ${d.panels.length > 1 ? '<button type="button" id="btn-remove-panel" class="px-3 py-1.5 rounded-xl border border-rose-300 text-rose-600 text-xs font-semibold">- Remove Panel</button>' : ''}
                   </div>
                 </div>
 
@@ -2438,9 +2977,11 @@
             btn.addEventListener('click', () => {
               const newU = btn.getAttribute('data-unit');
               const wFt = toFeet(d.width, d.unit);
+              const w2Ft = isCorner ? toFeet(d.width2, d.unit) : 0;
               const hFt = toFeet(d.height, d.unit);
               d.unit = newU;
               d.width = newU === 'mm' ? Math.round(wFt * 304.8) : newU === 'in' ? Number((wFt * 12).toFixed(1)) : Number(wFt.toFixed(2));
+              if (isCorner) d.width2 = newU === 'mm' ? Math.round(w2Ft * 304.8) : newU === 'in' ? Number((w2Ft * 12).toFixed(1)) : Number(w2Ft.toFixed(2));
               d.height = newU === 'mm' ? Math.round(hFt * 304.8) : newU === 'in' ? Number((hFt * 12).toFixed(1)) : Number(hFt.toFixed(2));
               refresh();
             });
@@ -2450,20 +2991,72 @@
             btn.addEventListener('click', () => {
               const [field, deltaStr] = btn.getAttribute('data-step').split(':');
               let delta = Number(deltaStr);
-              if ((field === 'width' || field === 'height') && d.unit === 'mm') delta = delta * 100;
-              if ((field === 'width' || field === 'height') && d.unit === 'in') delta = delta * 6;
+              if ((field === 'width' || field === 'width2' || field === 'height') && d.unit === 'mm') delta = delta * 100;
+              if ((field === 'width' || field === 'width2' || field === 'height') && d.unit === 'in') delta = delta * 6;
               d[field] = Math.max(field === 'qty' ? 1 : 0.5, Number((Number(d[field]) + delta).toFixed(2)));
               refresh();
             });
           });
 
+          el.querySelectorAll('[data-view-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              ui3d.viewMode = btn.getAttribute('data-view-mode');
+              refresh();
+            });
+          });
+          if (ui3d.viewMode === '3d') {
+            init3DWindowViewer(document.getElementById('cfg-3d-mount'), d, ui3d);
+            const btnL = document.getElementById('cfg-3d-left');
+            const btnR = document.getElementById('cfg-3d-right');
+            const btnA = document.getElementById('cfg-3d-auto');
+            const btnRes = document.getElementById('cfg-3d-reset');
+            const slider = document.getElementById('cfg-3d-slider');
+            const lbl = document.getElementById('cfg-3d-angle-lbl');
+            const syncDeg = () => {
+              const deg = Math.round(((ui3d.yaw * 180 / Math.PI) % 360 + 360) % 360);
+              if (lbl) lbl.textContent = `${deg}°`;
+              if (slider) slider.value = String(deg);
+            };
+            if (btnL) btnL.addEventListener('click', () => { ui3d.autoRotate = false; ui3d.yaw -= Math.PI / 4; syncDeg(); });
+            if (btnR) btnR.addEventListener('click', () => { ui3d.autoRotate = false; ui3d.yaw += Math.PI / 4; syncDeg(); });
+            if (btnA) btnA.addEventListener('click', () => {
+              ui3d.autoRotate = !ui3d.autoRotate;
+              btnA.classList.toggle('bg-teal-700', ui3d.autoRotate);
+              btnA.classList.toggle('text-white', ui3d.autoRotate);
+              btnA.classList.toggle('border-teal-700', ui3d.autoRotate);
+            });
+            if (btnRes) btnRes.addEventListener('click', () => {
+              ui3d.autoRotate = false;
+              ui3d.yaw = isCorner ? 0.62 : 0.35;
+              ui3d.pitch = 0.22;
+              ui3d.zoom = 1;
+              if (btnA) btnA.classList.remove('bg-teal-700', 'text-white', 'border-teal-700');
+              syncDeg();
+            });
+            if (slider) slider.addEventListener('input', (e) => {
+              ui3d.autoRotate = false;
+              ui3d.yaw = (Number(e.target.value) || 0) * Math.PI / 180;
+              if (lbl) lbl.textContent = `${e.target.value}°`;
+            });
+          }
+
           document.getElementById('cfg-width').addEventListener('change', (e) => { d.width = Math.max(0.5, Number(e.target.value) || 1); refresh(); });
+          const w2Input = document.getElementById('cfg-width2');
+          if (w2Input) w2Input.addEventListener('change', (e) => { d.width2 = Math.max(0.5, Number(e.target.value) || 1); refresh(); });
+          const angSel = document.getElementById('cfg-corner-angle');
+          if (angSel) angSel.addEventListener('change', (e) => { d.cornerAngle = Number(e.target.value) || 90; refresh(); });
           document.getElementById('cfg-height').addEventListener('change', (e) => { d.height = Math.max(0.5, Number(e.target.value) || 1); refresh(); });
-          document.getElementById('cfg-frame').addEventListener('change', (e) => { d.outerFrameMm = Math.max(40, Number(e.target.value) || 60); });
+          document.getElementById('cfg-frame').addEventListener('change', (e) => { d.outerFrameMm = Math.max(40, Number(e.target.value) || 60); if (ui3d.viewMode === '3d') refresh(); });
           document.getElementById('cfg-qty').addEventListener('change', (e) => { d.qty = Math.max(1, Number(e.target.value) || 1); refresh(); });
 
           document.getElementById('btn-add-fixed').addEventListener('click', () => { if (d.panels.length < 5) { d.panels.push('fixed'); refresh(); } });
           document.getElementById('btn-add-shutter').addEventListener('click', () => { if (d.panels.length < 5) { d.panels.push('shutter'); refresh(); } });
+          const addFix2 = document.getElementById('btn-add-fixed2');
+          if (addFix2) addFix2.addEventListener('click', () => { if (d.panels2.length < 5) { d.panels2.push('fixed'); refresh(); } });
+          const addShu2 = document.getElementById('btn-add-shutter2');
+          if (addShu2) addShu2.addEventListener('click', () => { if (d.panels2.length < 5) { d.panels2.push('shutter'); refresh(); } });
+          const remBtn2 = document.getElementById('btn-remove-panel2');
+          if (remBtn2) remBtn2.addEventListener('click', () => { if (d.panels2.length > 1) { d.panels2.pop(); refresh(); } });
           document.getElementById('btn-top-fixed').addEventListener('click', () => { d.topFixed = !d.topFixed; refresh(); });
           document.getElementById('btn-bot-fixed').addEventListener('click', () => { d.bottomFixed = !d.bottomFixed; refresh(); });
           document.getElementById('btn-toggle-mesh').addEventListener('click', () => { d.mesh = !d.mesh; d.ratePerSqft = null; refresh(); });
